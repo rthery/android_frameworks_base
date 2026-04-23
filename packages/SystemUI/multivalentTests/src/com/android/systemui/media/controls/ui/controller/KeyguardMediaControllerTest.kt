@@ -25,6 +25,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
 import com.android.systemui.SysuiTestCase
 import com.android.systemui.dump.DumpManager
+import com.android.systemui.kosmos.applicationCoroutineScope
+import com.android.systemui.kosmos.testDispatcher
+import com.android.systemui.kosmos.testScope
 import com.android.systemui.media.controls.ui.view.MediaHost
 import com.android.systemui.media.controls.ui.view.MediaHostState
 import com.android.systemui.plugins.statusbar.StatusBarStateController
@@ -34,11 +37,16 @@ import com.android.systemui.statusbar.notification.stack.MediaContainerView
 import com.android.systemui.statusbar.phone.KeyguardBypassController
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.policy.ResourcesSplitShadeStateController
+import com.android.systemui.testKosmos
 import com.android.systemui.util.animation.UniqueObjectHostView
 import com.android.systemui.util.mockito.mock
 import com.android.systemui.util.mockito.whenever
+import com.android.systemui.util.settings.fakeSettings
 import com.google.common.truth.Truth.assertThat
 import junit.framework.Assert.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +57,7 @@ import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.verify
 import org.mockito.junit.MockitoJUnit
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @SmallTest
 @RunWith(AndroidJUnit4::class)
 @TestableLooper.RunWithLooper
@@ -61,6 +70,8 @@ class KeyguardMediaControllerTest : SysuiTestCase() {
 
     @JvmField @Rule val mockito = MockitoJUnit.rule()
 
+    private val kosmos = testKosmos()
+    private val secureSettings = kosmos.fakeSettings
     private val mediaContainerView: MediaContainerView = MediaContainerView(context, null)
     private val hostView = UniqueObjectHostView(context)
     private lateinit var keyguardMediaController: KeyguardMediaController
@@ -82,13 +93,16 @@ class KeyguardMediaControllerTest : SysuiTestCase() {
         keyguardMediaController =
             KeyguardMediaController(
                 mediaHost,
+                kosmos.applicationCoroutineScope,
+                kosmos.testDispatcher,
                 bypassController,
                 statusBarStateController,
                 context,
                 configurationController,
                 ResourcesSplitShadeStateController(),
                 mock<KeyguardMediaControllerLogger>(),
-                mock<DumpManager>()
+                mock<DumpManager>(),
+                secureSettings,
             )
         keyguardMediaController.attachSinglePaneContainer(mediaContainerView)
         keyguardMediaController.useSplitShade = false
@@ -108,6 +122,38 @@ class KeyguardMediaControllerTest : SysuiTestCase() {
         testStateVisibility(StatusBarState.SHADE, GONE)
         testStateVisibility(StatusBarState.SHADE_LOCKED, GONE)
         testStateVisibility(StatusBarState.KEYGUARD, VISIBLE)
+    }
+
+    @Test
+    fun keyguardShowing_notAllowedOnLockscreen_viewIsHidden() {
+        kosmos.testScope.runTest {
+            val settingsJob =
+                keyguardMediaController.listenForLockscreenSettingChanges(
+                    kosmos.applicationCoroutineScope
+                )
+            secureSettings.putBool(Settings.Secure.MEDIA_CONTROLS_LOCK_SCREEN, false)
+            runCurrent()
+
+            assertThat(mediaContainerView.visibility).isEqualTo(GONE)
+
+            settingsJob.cancel()
+        }
+    }
+
+    @Test
+    fun keyguardShowing_allowedOnLockscreen_viewIsVisible() {
+        kosmos.testScope.runTest {
+            val settingsJob =
+                keyguardMediaController.listenForLockscreenSettingChanges(
+                    kosmos.applicationCoroutineScope
+                )
+            secureSettings.putBool(Settings.Secure.MEDIA_CONTROLS_LOCK_SCREEN, true)
+            runCurrent()
+
+            assertThat(mediaContainerView.visibility).isEqualTo(VISIBLE)
+
+            settingsJob.cancel()
+        }
     }
 
     private fun testStateVisibility(state: Int, visibility: Int) {

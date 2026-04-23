@@ -404,13 +404,12 @@ constructor(
         keyguardUpdateMonitor.registerCallback(keyguardUpdateMonitorCallback)
         mediaCarousel.repeatWhenAttached {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                listenForAnyStateToGoneKeyguardTransition(this)
-                listenForAnyStateToLockscreenTransition(this)
-
                 if (!SceneContainerFlag.isEnabled) return@repeatOnLifecycle
                 listenForMediaItemsChanges(this)
             }
         }
+        listenForAnyStateToGoneKeyguardTransition(applicationScope)
+        listenForAnyStateToLockscreenTransition(applicationScope)
         listenForLockscreenSettingChanges(applicationScope)
 
         // Notifies all active players about animation scale changes.
@@ -687,10 +686,13 @@ constructor(
         return scope.launch {
             keyguardTransitionInteractor
                 .isFinishedIn(scene = Scenes.Gone, stateWithoutSceneContainer = GONE)
-                .filter { it }
-                .collect {
-                    showMediaCarousel()
-                    updateHostVisibility()
+                .collect { isOnGone ->
+                    if (isOnGone) {
+                        showMediaCarousel()
+                        updateHostVisibility()
+                    } else if (!allowMediaPlayerOnLockScreen) {
+                        updateHostVisibility()
+                    }
                 }
         }
     }
